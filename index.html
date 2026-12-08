@@ -1558,7 +1558,17 @@ async function route() {
     if (!cfg) return renderGate();
     CFG = sanitizeCfg(cfg);
     ST = ls.get("mbweb:" + CFG.id, null) || { step: 1, cli: { nome: "", doc: "", empresa: "", endereco: "", tel: "", email: "", dominio: "" } };
-    return renderClient();
+    renderClient();
+    // a cópia guardada pode estar desatualizada (ex.: valor corrigido pelo dono): confere a proposta no servidor
+    if (sb && ST.gate && ST.step < 4) {
+      const { data } = await sb.rpc("buscar_proposta", { p_email: ST.gate.email, p_tel: ST.gate.tel });
+      const row = (data || []).find(r => r.contrato_id === CFG.id);
+      if (row) {
+        const fresh = sanitizeCfg({ ...row.config, id: row.contrato_id });
+        if (JSON.stringify(fresh) !== JSON.stringify(CFG) && ST.step < 4) { ls.set("mbweb:cfg:" + CFG.id, fresh); CFG = fresh; renderClient(); }
+      }
+    }
+    return;
   }
   const m = h.match(/^#c(=?)([A-Za-z0-9_-]+)/);
   if (m) {
