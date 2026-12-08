@@ -301,6 +301,18 @@ const PRESETS = {
       "Testes e homologação junto ao CONTRATANTE"
     ]
   },
+  consultoria: {
+    nome: "Consultoria / Implantação de IA", desc: "Call + configuração do Claude", prazo: 1, tipo: "consultoria",
+    itens: [
+      "Sessão online ao vivo pelo Google Meet, com duração de cerca de 1h30, gravada e disponibilizada ao CONTRATANTE",
+      "Instalação e configuração do Claude no notebook (app de desktop) e no celular, na conta do CONTRATANTE",
+      "Criação de um Projeto da empresa no Claude com os insumos fornecidos pelo CONTRATANTE (serviços, forma de comunicar, modelos de proposta e de entrega)",
+      "Configuração dos conectores disponíveis para e-mail, agenda e arquivos",
+      "Entrega de 10 skills para uso no dia a dia, cobrindo vendas, financeiro, propostas, planilhas e apresentações",
+      "Criação de 1 skill sob medida que aprende o estilo do CONTRATANTE em conversas e e-mails",
+      "Treinamento de uso das ferramentas durante a sessão"
+    ]
+  },
   custom: { nome: "Personalizado", desc: "Monte do zero", prazo: 20, itens: [] }
 };
 
@@ -365,6 +377,7 @@ function sanitizeCfg(c) {
     total: num(c.total), prazo: Math.round(num(c.prazo, 15)), revisoes: Math.round(num(c.revisoes, 2)),
     garantia: Math.round(num(c.garantia, 30)), manutencao: num(c.manutencao),
     hospedagem: c.hospedagem === "incluso" ? "incluso" : "cliente",
+    tipo: c.tipo === "consultoria" ? "consultoria" : "web", sessao: str(c.sessao, 300), adicional: num(c.adicional),
     pag: { vista: !!p.vista, vistaDesc: num(p.vistaDesc), entrada: !!p.entrada, entradaPct: num(p.entradaPct, 50), parcelado: !!p.parcelado,
       parcelas: Math.round(num(p.parcelas, 3)), cartao: !!p.cartao, cartaoTaxa: num(p.cartaoTaxa), cartaoObs: str(p.cartaoObs || CARTAO_OBS, 300) },
     contratada: merge(DEFAULT_CONTRATADA, Object.fromEntries(Object.entries(c.contratada || {}).map(([k, v]) => [k, str(v, 200)])))
@@ -455,10 +468,12 @@ function payClauseText(cfg, opt) {
 }
 
 /* ---------------- texto do contrato ---------------- */
+const isConsult = cfg => cfg && cfg.tipo === "consultoria";
 function contractSections(cfg, cli, opt) {
   const k = cfg.contratada;
   const cliDoc = onlyDigits(cli.doc).length === 14 ? "CNPJ" : "CPF";
   const cliName = cli.empresa ? `${cli.nome}, representando ${cli.empresa}` : cli.nome;
+  if (isConsult(cfg)) return consultoriaSections(cfg, cli, opt, k, cliName, cliDoc);
   const hosp = cfg.hospedagem === "incluso"
     ? `Os custos de domínio e hospedagem pelo período de 12 (doze) meses estão incluídos no valor deste contrato. Após esse período, a renovação será de responsabilidade do CONTRATANTE.`
     : `Os custos de registro de domínio, hospedagem, plugins, temas, APIs e demais serviços de terceiros não estão incluídos no valor deste contrato e são de responsabilidade do CONTRATANTE, devendo os serviços ser contratados preferencialmente em seu nome.`;
@@ -525,6 +540,60 @@ function contractSections(cfg, cli, opt) {
 }
 function cleanText(s) { return String(s).replace(/\s{2,}/g, " "); }
 
+// Contrato de consultoria / implantação de IA (sem travessões no texto)
+function consultoriaSections(cfg, cli, opt, k, cliName, cliDoc) {
+  return [
+    { t: "1. Identificação das partes", p: [
+      `CONTRATADA: ${k.nome}${k.marca ? ` (${k.marca})` : ""}, inscrita no CPF/CNPJ sob o nº ${k.doc}, com sede em ${k.cidade}/${k.uf}.`,
+      `CONTRATANTE: ${cliName || "____________________"}, inscrito(a) no ${cliDoc} sob o nº ${cli.doc || "____________"}, residente/sediado(a) em ${cli.endereco || "____________________"}, telefone ${cli.tel || "________"}, e-mail ${cli.email || "________"}.`
+    ]},
+    { t: "2. Objeto", p: [
+      `O presente contrato tem por objeto a prestação de serviços de consultoria e implantação de ferramenta de inteligência artificial (Claude, da empresa Anthropic)${cfg.projeto ? `, referente ao projeto "${cfg.projeto}"` : ""}, compreendendo exclusivamente os seguintes entregáveis:`,
+      ...cfg.itens.map((it, i) => `${String.fromCharCode(97 + i)}) ${it};`),
+      ...(cfg.obs ? [`Observações do escopo: ${cfg.obs}`] : []),
+      `Qualquer serviço não descrito acima, incluindo suporte contínuo, criação de novas skills e configuração para outras pessoas, será considerado fora do escopo e poderá ser orçado separadamente.`
+    ]},
+    { t: "3. Data e formato da sessão", p: [
+      `A sessão será realizada ${cfg.sessao || "em data e horário combinados entre as partes"}.`,
+      `A sessão poderá ser remarcada uma vez, sem custo, desde que a solicitação seja feita com pelo menos 24 (vinte e quatro) horas de antecedência.`
+    ]},
+    { t: "4. Obrigações do contratante", p: [
+      `Manter assinatura ativa do Claude em seu próprio nome, sendo a conta, o plano e o respectivo pagamento de sua exclusiva responsabilidade.`,
+      `Realizar pessoalmente os logins e a digitação de senhas e códigos de acesso. A CONTRATADA não solicitará nem terá acesso às senhas do CONTRATANTE.`,
+      `Participar da sessão pelo notebook, com o Claude já instalado e acessado, e separar previamente os materiais da empresa a serem usados na configuração (apresentação institucional, modelos de proposta, tabela de serviços e exemplos de e-mails).`,
+      `Remover dados sensíveis de clientes e de terceiros dos arquivos que compartilhar com a CONTRATADA.`
+    ]},
+    { t: "5. Obrigações da contratada", p: [
+      `Conduzir a sessão, realizar as configurações e entregar as skills descritas no objeto, prontas para instalação e uso.`,
+      `Disponibilizar ao CONTRATANTE a gravação da sessão.`
+    ]},
+    { t: "6. Valor e forma de pagamento", p: [
+      payClauseText(cfg, opt),
+      ...(cfg.adicional > 0 ? [`Cada participante adicional na sessão custa ${brl(cfg.adicional)} por pessoa, com direito a participar da sessão e acesso à gravação. A configuração do Claude de cada participante adicional não está incluída e deve ser combinada à parte.`] : [])
+    ]},
+    { t: "7. Limitações", p: [
+      `A CONTRATADA não garante resultados comerciais ou financeiros específicos decorrentes do uso das ferramentas.`,
+      `A disponibilidade e o funcionamento de conectores, integrações e recursos dependem dos fornecedores (Anthropic, Google, Microsoft e outros) e do plano contratado pelo CONTRATANTE. Integrações com sistemas para os quais não exista conector disponível, incluindo sistemas internos de gestão de documentos, não estão incluídas.`,
+      `Alterações futuras feitas pelos fornecedores nas ferramentas não são de responsabilidade da CONTRATADA.`
+    ]},
+    { t: "8. Propriedade intelectual e uso do material", p: [
+      `As skills, instruções e materiais entregues podem ser usados livremente pelo CONTRATANTE e por sua empresa, sendo vedada a revenda ou distribuição a terceiros.`,
+      `A gravação da sessão destina-se ao uso interno do CONTRATANTE e dos participantes.`
+    ]},
+    { t: "9. Confidencialidade e LGPD", p: [
+      `As partes comprometem-se a manter sigilo sobre informações confidenciais a que tiverem acesso em razão deste contrato. Os dados pessoais coletados serão tratados conforme a Lei nº 13.709/2018 (LGPD), exclusivamente para a execução deste contrato e cumprimento de obrigações legais.`
+    ]},
+    { t: "10. Cancelamento", p: [
+      `O cancelamento solicitado pelo CONTRATANTE com pelo menos 24 (vinte e quatro) horas de antecedência da sessão dá direito à devolução integral do valor pago. Após esse prazo, não haverá devolução, podendo a sessão ser remarcada conforme a cláusula 3.`,
+      `Em caso de impossibilidade de realização da sessão por parte da CONTRATADA, a sessão será remarcada em comum acordo ou o valor será devolvido integralmente.`
+    ]},
+    { t: "11. Disposições gerais e foro", p: [
+      `As partes reconhecem a validade da assinatura eletrônica deste instrumento, nos termos da MP nº 2.200-2/2001 e da Lei nº 14.063/2020, tendo como evidências os dados de identificação, data, hora e assinatura registrados.`,
+      `Fica eleito o foro da comarca de ${k.cidade}/${k.uf} para dirimir quaisquer dúvidas oriundas deste contrato, com renúncia a qualquer outro, por mais privilegiado que seja.`
+    ]}
+  ];
+}
+
 /* ---------------- PDF ---------------- */
 function pdfSafe(s) { return cleanText(String(s)).replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[—–]/g, "-").replace(/•/g, "-").replace(/·/g, "-"); }
 function buildPDF(cfg, st, opt) {
@@ -537,7 +606,7 @@ function buildPDF(cfg, st, opt) {
     if (LOGO) { try { doc.addImage(LOGO, "PNG", M, 5.5, 25.2, 11, undefined, "FAST"); } catch {} }
     else { doc.setFont("helvetica", "bold"); doc.setFontSize(16); doc.text("Malta", M, 14); }
     doc.setFont("courier", "normal"); doc.setFontSize(6.5); doc.setTextColor(141, 141, 138);
-    doc.text("CONTRATO DIGITAL - DESENVOLVIMENTO WEB", M, 21.5);
+    doc.text(isConsult(cfg) ? "CONTRATO DIGITAL - CONSULTORIA" : "CONTRATO DIGITAL - DESENVOLVIMENTO WEB", M, 21.5);
     doc.setFontSize(7.5); doc.setTextColor(243, 242, 239);
     doc.text(`CONTRATO ${cfg.id}`, W - M, 12, { align: "right" });
     doc.setTextColor(141, 141, 138); doc.text(fmtDate(st.assinadoEm || Date.now()), W - M, 17.5, { align: "right" });
@@ -547,7 +616,7 @@ function buildPDF(cfg, st, opt) {
   const ensure = h => { if (y + h > 280) { doc.addPage(); header(); body(); } };
   header();
   doc.setTextColor(20, 20, 20); doc.setFont("helvetica", "bold"); doc.setFontSize(13);
-  doc.text(pdfSafe("CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE DESENVOLVIMENTO WEB"), W / 2, y, { align: "center" }); y += 10;
+  doc.text(pdfSafe(isConsult(cfg) ? "CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE CONSULTORIA" : "CONTRATO DE PRESTAÇÃO DE SERVIÇOS DE DESENVOLVIMENTO WEB"), W / 2, y, { align: "center" }); y += 10;
   for (const s of contractSections(cfg, st.cli, opt)) {
     ensure(14);
     doc.setFont("helvetica", "bold"); doc.setFontSize(9.5); doc.setTextColor(90, 90, 88);
@@ -621,7 +690,7 @@ function stepper(step) {
 
 function renderClient() {
   const app = $("#app"); const s = ST.step;
-  let html = `<div class="wrap fade">${brandHTML("Contrato digital · Desenvolvimento web", CFG.contratada.whats, `Olá Malta, estou preenchendo o contrato ${CFG.id} e tenho uma dúvida.`)}${stepper(s)}`;
+  let html = `<div class="wrap fade">${brandHTML(isConsult(CFG) ? "Contrato digital · Consultoria" : "Contrato digital · Desenvolvimento web", CFG.contratada.whats, `Olá Malta, estou preenchendo o contrato ${CFG.id} e tenho uma dúvida.`)}${stepper(s)}`;
   if (s === 1) html += stepDados();
   if (s === 2) html += stepContrato();
   if (s === 3) html += stepAssinatura();
@@ -642,7 +711,7 @@ function stepDados() {
   <div class="card feat">
     <div class="sec"><h3>Sua proposta · ${esc(CFG.servico)}</h3></div>
     <div class="big">${brl(CFG.total)}</div>
-    <div class="note mt12">${CFG.projeto ? `<b style="color:var(--white);font-weight:600">${esc(CFG.projeto)}</b> · ` : ""}Prazo estimado de ${esc(CFG.prazo)} dias úteis</div>
+    <div class="note mt12">${CFG.projeto ? `<b style="color:var(--white);font-weight:600">${esc(CFG.projeto)}</b> · ` : ""}${isConsult(CFG) ? (CFG.sessao ? "Sessão " + esc(CFG.sessao) : "") : `Prazo estimado de ${esc(CFG.prazo)} dias úteis`}</div>
   </div>
   <div class="card">
     <div class="sec"><h3>Identidade e endereço</h3></div>
@@ -660,11 +729,11 @@ function stepDados() {
       <label class="f"><span>Telefone / WhatsApp</span><input class="in" id="tel" placeholder="(00) 00000-0000" value="${esc(c.tel)}" inputmode="tel" autocomplete="tel" ${ST.gate ? "readonly" : ""}></label>
       <label class="f"><span>E-mail</span><input class="in" id="email" placeholder="exemplo@email.com" value="${esc(c.email)}" inputmode="email" autocomplete="email" ${ST.gate ? "readonly" : ""}></label>
     </div>
-    <div class="divider"></div>
+    ${isConsult(CFG) ? "" : `<div class="divider"></div>
     <div class="sec"><h3>Sobre o projeto</h3></div>
     <div class="grid">
       <label class="f"><span>Domínio atual ou desejado (opcional)</span><input class="in" id="dominio" placeholder="https://contrato.maltabusiness.com.br/" value="${esc(c.dominio)}"></label>
-    </div>
+    </div>`}
     <button class="btn primary mt20" id="next1">Avançar para o contrato</button>
   </div>`;
 }
@@ -672,7 +741,7 @@ function bindDados() {
   $("#doc").addEventListener("input", e => e.target.value = maskDoc(e.target.value));
   $("#tel").addEventListener("input", e => e.target.value = maskPhone(e.target.value));
   $("#next1").onclick = () => {
-    const v = id => $("#" + id).value.trim();
+    const v = id => ($("#" + id)?.value || "").trim(); // "dominio" não existe no contrato de consultoria
     const cli = { nome: v("nome"), doc: v("doc"), empresa: v("empresa"), endereco: v("endereco"), tel: v("tel"), email: v("email"), dominio: v("dominio") };
     const bad = [];
     if (cli.nome.split(/\s+/).length < 2) bad.push("nome");
@@ -697,16 +766,16 @@ function stepContrato() {
     ${CFG.obs ? `<p class="note mt12">${esc(CFG.obs)}</p>` : ""}
     <div class="divider"></div>
     <div class="kv"><span>Serviço</span><b>${esc(CFG.servico)}</b></div>
-    <div class="kv"><span>Prazo estimado</span><b>${esc(CFG.prazo)} dias úteis</b></div>
+    ${isConsult(CFG) ? `${CFG.sessao ? `<div class="kv"><span>Sessão</span><b>${esc(CFG.sessao)}</b></div>` : ""}` : `<div class="kv"><span>Prazo estimado</span><b>${esc(CFG.prazo)} dias úteis</b></div>
     <div class="kv"><span>Rodadas de ajustes</span><b>${esc(CFG.revisoes)}</b></div>
-    <div class="kv"><span>Garantia pós-entrega</span><b>${esc(CFG.garantia)} dias</b></div>
+    <div class="kv"><span>Garantia pós-entrega</span><b>${esc(CFG.garantia)} dias</b></div>`}
     <div class="kv"><span>Valor do investimento</span><b>${brl(CFG.total)}</b></div>
   </div>
   <div class="card">
     <div class="sec"><h3>Termos do contrato</h3></div>
     <div class="contract" id="ctext">${secs.map(s => `<h4>${esc(s.t)}</h4>${s.p.map(p => `<p>${esc(cleanText(p))}</p>`).join("")}`).join("")}</div>
     <div class="divider"></div>
-    <label class="check"><input type="checkbox" id="agree" ${ST.aceite ? "checked" : ""}><span>Li e concordo com todos os termos deste contrato de prestação de serviços de desenvolvimento web.</span></label>
+    <label class="check"><input type="checkbox" id="agree" ${ST.aceite ? "checked" : ""}><span>Li e concordo com todos os termos deste contrato de prestação de serviços${isConsult(CFG) ? " de consultoria" : " de desenvolvimento web"}.</span></label>
     <div class="row"><button class="btn ghost" id="back2">Voltar</button><button class="btn primary" id="next2" ${ST.aceite ? "" : "disabled"}>Assinar</button></div>
   </div>`;
 }
@@ -1083,7 +1152,7 @@ let A = null;
 function adminDefaults() {
   const saved = ls.get("mbweb:admin", null);
   const base = {
-    preset: "lp", clienteEmail: "", clienteTel: "", servico: PRESETS.lp.nome, projeto: "", itens: [...PRESETS.lp.itens], obs: "",
+    preset: "lp", clienteEmail: "", clienteTel: "", sessao: "", adicional: 0, servico: PRESETS.lp.nome, projeto: "", itens: [...PRESETS.lp.itens], obs: "",
     total: 1500, prazo: PRESETS.lp.prazo, revisoes: 2, garantia: 30, hospedagem: "cliente", manutencao: 0,
     pag: { vista: true, vistaDesc: 5, entrada: true, entradaPct: 50, parcelado: false, parcelas: 3, cartao: false, cartaoObs: CARTAO_OBS, cartaoTaxa: 0 },
     contratada: { ...DEFAULT_CONTRATADA }
@@ -1129,11 +1198,13 @@ function renderAdmin() {
       <div class="sec"><h3>3. Valores e condições</h3></div>
       <div class="grid g3">
         <label class="f"><span>Valor total (R$)</span><input class="in" id="a-total" type="number" min="0" step="50" value="${A.total}"></label>
-        <label class="f"><span>Prazo (dias úteis)</span><input class="in" id="a-prazo" type="number" min="1" value="${A.prazo}"></label>
-        <label class="f"><span>Rodadas de ajustes</span><input class="in" id="a-rev" type="number" min="0" max="5" value="${A.revisoes}"></label>
-        <label class="f"><span>Garantia (dias)</span><input class="in" id="a-gar" type="number" min="0" value="${A.garantia}"></label>
-        <label class="f"><span>Domínio e hospedagem</span><select class="in" id="a-hosp"><option value="cliente" ${A.hospedagem === "cliente" ? "selected" : ""}>Por conta do cliente</option><option value="incluso" ${A.hospedagem === "incluso" ? "selected" : ""}>Inclusos (12 meses)</option></select></label>
-        <label class="f"><span>Manutenção mensal (R$, opcional)</span><input class="in" id="a-man" type="number" min="0" step="10" value="${A.manutencao || ""}" placeholder="0"></label>
+        <label class="f" style="${A.preset === "consultoria" ? "" : "display:none"}"><span>Valor por participante extra (R$)</span><input class="in" id="a-adic" type="number" min="0" step="10" value="${A.adicional || ""}" placeholder="0"></label>
+        <label class="f" style="grid-column:span 2;${A.preset === "consultoria" ? "" : "display:none"}"><span>Data e formato da sessão</span><input class="in" id="a-sessao" placeholder="na quarta-feira, 09/12/2026, às 15h (horário de Brasília), online pelo Google Meet, com duração de cerca de 1h30" value="${esc(A.sessao)}"></label>
+        <label class="f" style="${A.preset === "consultoria" ? "display:none" : ""}"><span>Prazo (dias úteis)</span><input class="in" id="a-prazo" type="number" min="1" value="${A.prazo}"></label>
+        <label class="f" style="${A.preset === "consultoria" ? "display:none" : ""}"><span>Rodadas de ajustes</span><input class="in" id="a-rev" type="number" min="0" max="5" value="${A.revisoes}"></label>
+        <label class="f" style="${A.preset === "consultoria" ? "display:none" : ""}"><span>Garantia (dias)</span><input class="in" id="a-gar" type="number" min="0" value="${A.garantia}"></label>
+        <label class="f" style="${A.preset === "consultoria" ? "display:none" : ""}"><span>Domínio e hospedagem</span><select class="in" id="a-hosp"><option value="cliente" ${A.hospedagem === "cliente" ? "selected" : ""}>Por conta do cliente</option><option value="incluso" ${A.hospedagem === "incluso" ? "selected" : ""}>Inclusos (12 meses)</option></select></label>
+        <label class="f" style="${A.preset === "consultoria" ? "display:none" : ""}"><span>Manutenção mensal (R$, opcional)</span><input class="in" id="a-man" type="number" min="0" step="10" value="${A.manutencao || ""}" placeholder="0"></label>
       </div>
       <div class="divider"></div>
       <div class="sec"><h3>Formas de pagamento oferecidas</h3></div>
@@ -1171,6 +1242,7 @@ function readAdmin() {
   A.clienteEmail = v("a-cemail").trim().toLowerCase(); A.clienteTel = v("a-ctel").trim();
   A.servico = v("a-servico").trim(); A.projeto = v("a-projeto").trim(); A.obs = v("a-obs").trim();
   A.itens = [...document.querySelectorAll("#items input")].map(i => i.value.trim()).filter(Boolean);
+  A.sessao = v("a-sessao").trim(); A.adicional = n("a-adic");
   A.total = n("a-total"); A.prazo = n("a-prazo"); A.revisoes = n("a-rev"); A.garantia = n("a-gar"); A.hospedagem = v("a-hosp"); A.manutencao = n("a-man");
   A.pag = { vista: c("p-vista"), vistaDesc: n("p-vistaDesc"), entrada: c("p-entrada"), entradaPct: n("p-entradaPct"), parcelado: c("p-parcelado"), parcelas: n("p-parcelas"), cartao: c("p-cartao"), cartaoTaxa: n("p-cartaoTaxa"), cartaoObs: A.pag.cartaoObs };
   A.contratada = { ...A.contratada, nome: v("k-nome").trim(), doc: v("k-doc").trim(), cidade: v("k-cidade").trim(), uf: v("k-uf").trim().toUpperCase(), pix: v("k-pix").trim(), whats: v("k-whats").trim(), email: v("k-email").trim() };
@@ -1204,6 +1276,7 @@ function bindAdmin() {
     if (onlyDigits(A.clienteTel).length < 10) return toast("Informe o telefone do cliente com DDD.");
     const cfg = {
       v: 1, id: newId(), servico: A.servico, projeto: A.projeto, itens: A.itens, obs: A.obs,
+      tipo: A.preset === "consultoria" ? "consultoria" : "web", sessao: A.preset === "consultoria" ? A.sessao : "", adicional: A.preset === "consultoria" ? A.adicional : 0,
       total: A.total, prazo: A.prazo, revisoes: A.revisoes, garantia: A.garantia, hospedagem: A.hospedagem, manutencao: A.manutencao,
       pag: A.pag, contratada: A.contratada, criado: new Date().toISOString()
     };
