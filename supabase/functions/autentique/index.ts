@@ -84,7 +84,7 @@ async function isOwner(req: Request, contratoId: string) {
 
 async function criar(req: Request, body: any) {
   const { data: row, error } = await db.from("contratos_web")
-    .select("id,contrato_id,origem,cliente_nome,created_at")
+    .select("id,contrato_id,origem,cliente_nome,created_at,cliente")
     .eq("id", body.id).maybeSingle();
   if (error) throw BANCO(error);
   if (!row || row.origem !== "proposta") throw INVALIDO();
@@ -115,6 +115,11 @@ async function criar(req: Request, body: any) {
   const reused = await reuse();
   if (reused) return reused;
 
+  // contrato com sócio: os dois assinam o mesmo documento
+  const socio = String(row.cliente?.socio_email || "").trim().toLowerCase();
+  if (prop.config?.socio && (!socio || socio === email.toLowerCase())) throw new Falha("Informe o e-mail do sócio (diferente do seu).", 400);
+  const signers = [{ email, action: "SIGN" }, ...(prop.config?.socio ? [{ email: socio, action: "SIGN" }] : [])];
+
   const pdf = Uint8Array.from(atob(String(body.pdf || "")), (c) => c.charCodeAt(0));
   if (pdf.length < 1000 || pdf.length > 4.5e6 || new TextDecoder().decode(pdf.slice(0, 5)) !== "%PDF-") throw new Falha("PDF inválido.", 400);
 
@@ -143,7 +148,7 @@ async function criar(req: Request, body: any) {
           name: `Contrato ${row.contrato_id} · ${cfg.servico || "Desenvolvimento web"}${cfg.projeto ? " · " + cfg.projeto : ""}`,
           message: `Olá, ${primeiro}! Aqui é o Malta, da Malta Business. Este é o contrato do seu projeto${cfg.projeto ? ` (${cfg.projeto})` : ""}. É só revisar e assinar pelo botão abaixo. Qualquer dúvida, me chama no WhatsApp ${cfg.contratada?.whats || "(31) 8763-7599"}.`,
         },
-        signers: [{ email, action: "SIGN" }],
+        signers,
         file: null,
       },
     };
@@ -173,7 +178,7 @@ async function criar(req: Request, body: any) {
 }
 
 async function status(body: any) {
-  const { data: row, error } = await db.from("contratos_web").select("id,contrato_id,autentique_doc_id,autentique_status,autentique_sandbox").eq("id", body.id).maybeSingle();
+  const { data: row, error } = await db.from("contratos_web").select("id,contrato_id,autentique_doc_id,autentique_status,autentique_sandbox,cliente").eq("id", body.id).maybeSingle();
   if (error) throw BANCO(error);
   if (!row) throw INVALIDO();
   if (!row.autentique_doc_id) return json({ status: null });
@@ -181,10 +186,11 @@ async function status(body: any) {
   const prop = await proposta(row.contrato_id);
   if (!prop) throw INVALIDO();
   const doc = await documento(row.autentique_doc_id, "signatures { public_id email user { email } signed { created_at } rejected { created_at } }");
-  const s = clientSig(doc.signatures, prop.cliente_email);
+  const titular = clientSig(doc.signatures, prop.cliente_email);
+  const todos = [titular, ...(prop.config?.socio ? [clientSig(doc.signatures, String(row.cliente?.socio_email || "").trim())] : [])];
   let st = "pendente", em = null;
-  if (s.signed?.created_at) { st = "assinado"; em = s.signed.created_at; }
-  else if (s.rejected?.created_at) st = "recusado";
+  if (todos.every((x) => x.signed?.created_at)) { st = "assinado"; em = todos.map((x) => x.signed.created_at).sort().pop(); }
+  else if (todos.some((x) => x.rejected?.created_at)) st = "recusado";
   if (st !== row.autentique_status) {
     const { error: e1 } = await db.from("contratos_web").update({ autentique_status: st, autentique_assinado_em: em }).eq("id", row.id);
     if (e1) throw BANCO(e1);
@@ -194,7 +200,7 @@ async function status(body: any) {
       if (e2) throw BANCO(e2);
     }
   }
-  return json({ status: st });
+  return json({ status: st, cliente_assinou: !!titular.signed?.created_at });
 }
 
 async function adminPdf(req: Request, body: any) {
