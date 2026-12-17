@@ -820,7 +820,7 @@ function bindDados() {
     if (CFG.socio) {
       if (cli.socio_nome.split(/\s+/).length < 2) bad.push("socio_nome");
       if (!validCPF(cli.socio_doc)) bad.push("socio_doc");
-      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cli.socio_email) || cli.socio_email === cli.email.toLowerCase()) bad.push("socio_email");
+      if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cli.socio_email)) bad.push("socio_email");
     }
     if (cli.nome.split(/\s+/).length < 2) bad.push("nome");
     if (!validDoc(cli.doc)) bad.push("doc");
@@ -940,7 +940,7 @@ function bindAssinaturaAut() {
       try {
         const r = await callAut({ action: "criar", id: ST.autRowId, pdf, sandbox: SANDBOX });
         if (r.status !== "assinado" && !okLink(r.link)) throw new Error("Não recebemos o link de assinatura. Tente de novo.");
-        ST.aut = { id: r.id, link: r.link || null, status: r.status };
+        ST.aut = { id: r.id, link: r.link || null, linkSocio: r.link_socio || null, status: r.status };
         ST.salvo = true; ST.step = 4; save(); renderClient();
         return;
       } catch (e) {
@@ -1091,6 +1091,9 @@ function stepAut() {
   <a class="btn primary" href="${waLink(CFG.contratada.whats, `Olá Malta, recusei a assinatura do contrato ${CFG.id} e queria conversar.`)}" target="_blank" rel="noopener">Falar com a Malta</a>`;
   return `
   ${headHTML("Passo 04 — Assinatura", "Último passo:", "assine o contrato.", "Revise e assine abaixo. A assinatura é feita pela Autentique, com validade jurídica, e uma cópia chega no seu e-mail.")}
+  ${okLink(a.linkSocio) ? `<div class="card feat"><div class="sec"><h3>Assinatura do sócio</h3></div>
+    <p class="note">Como vocês usam o mesmo e-mail, o seu sócio assina por este link. Envie para ele:</p>
+    <div class="row"><button class="btn ghost" id="copysocio">Copiar link</button><a class="btn primary" href="https://wa.me/?text=${encodeURIComponent("Assina o contrato por aqui: " + a.linkSocio)}" target="_blank" rel="noopener">Enviar no WhatsApp</a></div></div>` : ""}
   <div class="card" style="padding:0;overflow:hidden">
     ${okLink(a.link) ? `<iframe src="${esc(a.link)}" title="Assinatura do contrato" style="width:100%;height:78vh;min-height:560px;border:0;background:#fff;display:block" allow="camera; geolocation; clipboard-write"></iframe>` : ""}
   </div>
@@ -1104,6 +1107,8 @@ let autVis = null;
 function bindAut() {
   clearInterval(autPoll);
   if (autVis) { document.removeEventListener("visibilitychange", autVis); autVis = null; }
+  const cp = $("#copysocio");
+  if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(ST.aut.linkSocio); toast("Link do sócio copiado!"); } catch { toast(ST.aut.linkSocio); } };
   const retry = $("#autretry");
   if (retry) retry.onclick = () => { ST.aut = null; ST.step = 3; save(); renderClient(); };
   if (!ST.aut || ST.aut.status === "assinado" || ST.aut.status === "recusado") return;
@@ -1112,7 +1117,7 @@ function bindAut() {
     try {
       const r = await callAut({ action: "status", id: ST.aut.id });
       falhas = 0;
-      const el = $("#autst"); if (el) el.textContent = r.cliente_assinou ? "Sua assinatura foi registrada. Falta a do seu sócio (o convite está no e-mail dele)." : "Aguardando sua assinatura…";
+      const el = $("#autst"); if (el) el.textContent = r.cliente_assinou ? (ST.aut.linkSocio ? "Sua assinatura foi registrada. Falta a do seu sócio: envie o link acima." : "Sua assinatura foi registrada. Falta a do seu sócio (o convite está no e-mail dele).") : "Aguardando sua assinatura…";
       if (r.status && r.status !== ST.aut.status) { ST.aut.status = r.status; save(); clearInterval(autPoll); renderClient(); }
     } catch (e) {
       console.warn(e);

@@ -57,14 +57,31 @@ function clientSig(sigs: any[], email: string) {
   return s;
 }
 
-async function linkFor(docId: string, email: string) {
-  const doc = await documento(docId, "signatures { public_id email user { email } link { short_link } }");
-  const s = clientSig(doc.signatures, email);
+const emailDe = (s: any) => String(s.email || s.user?.email || "").toLowerCase();
+// sócio que usa o mesmo e-mail do titular entra no documento só pelo nome e assina por link próprio
+const mesmoEmail = (cliente: any, email: string) => String(cliente?.socio_email || "").trim().toLowerCase() === email.toLowerCase();
+function socioSig(sigs: any[], cliente: any, email: string) {
+  if (!mesmoEmail(cliente, email)) return clientSig(sigs, String(cliente?.socio_email || "").trim());
+  const s = (sigs || []).find((x) => !emailDe(x) && x.action?.name === "SIGN");
+  if (!s) throw new Falha("Assinatura do sócio não encontrada no documento.", 500);
+  return s;
+}
+const SIGS = "signatures { public_id name email user { email } action { name } link { short_link } signed { created_at } rejected { created_at } }";
+
+async function linkDe(s: any) {
   if (s.link?.short_link) return s.link.short_link as string;
   const l = await gql(`mutation($id: UUID!) { createLinkToSignature(public_id: $id) { short_link } }`, { id: s.public_id });
   const link = l?.createLinkToSignature?.short_link;
   if (!link) throw new Falha("A Autentique não gerou o link de assinatura.", 502);
   return link as string;
+}
+
+// links de quem assina: o do titular (aberto no app) e, se for o caso, o do sócio sem e-mail próprio
+async function links(docId: string, email: string, cliente: any, temSocio: boolean) {
+  const doc = await documento(docId, SIGS);
+  const link = await linkDe(clientSig(doc.signatures, email));
+  const link_socio = temSocio && mesmoEmail(cliente, email) ? await linkDe(socioSig(doc.signatures, cliente, email)) : null;
+  return { link, link_socio };
 }
 
 async function proposta(contratoId: string) {
@@ -110,15 +127,17 @@ async function criar(req: Request, body: any) {
       if (e5) console.error("falha ao descartar linha duplicada", e5);
     }
     if (p.autentique_status === "assinado") return json({ id: p.id, status: "assinado" });
-    return json({ id: p.id, status: p.autentique_status, link: await linkFor(p.autentique_doc_id, email) });
+    return json({ id: p.id, status: p.autentique_status, ...await links(p.autentique_doc_id, email, row.cliente, !!prop.config?.socio) });
   };
   const reused = await reuse();
   if (reused) return reused;
 
   // contrato com sócio: os dois assinam o mesmo documento
   const socio = String(row.cliente?.socio_email || "").trim().toLowerCase();
-  if (prop.config?.socio && (!socio || socio === email.toLowerCase())) throw new Falha("Informe o e-mail do sócio (diferente do seu).", 400);
-  const signers = [{ email, action: "SIGN" }, ...(prop.config?.socio ? [{ email: socio, action: "SIGN" }] : [])];
+  if (prop.config?.socio && !socio) throw new Falha("Informe o e-mail do sócio.", 400);
+  const signers = [{ email, action: "SIGN" }, ...(prop.config?.socio
+    ? [socio === email.toLowerCase() ? { name: String(row.cliente?.socio_nome || "Sócio").slice(0, 120), action: "SIGN" } : { email: socio, action: "SIGN" }]
+    : [])];
 
   const pdf = Uint8Array.from(atob(String(body.pdf || "")), (c) => c.charCodeAt(0));
   if (pdf.length < 1000 || pdf.length > 4.5e6 || new TextDecoder().decode(pdf.slice(0, 5)) !== "%PDF-") throw new Falha("PDF inválido.", 400);
@@ -171,7 +190,7 @@ async function criar(req: Request, body: any) {
       if (!e4) break;
     }
     if (e4) throw new Falha("Falha ao registrar o documento. Fale com a Malta.", 500, { e4, orfao: doc.id, contrato: row.contrato_id });
-    return json({ id: row.id, status: "pendente", link: await linkFor(doc.id, email) });
+    return json({ id: row.id, status: "pendente", ...await links(doc.id, email, row.cliente, !!prop.config?.socio) });
   } finally {
     await solta();
   }
@@ -185,9 +204,9 @@ async function status(body: any) {
   if (row.autentique_status === "assinado") return json({ status: "assinado" });
   const prop = await proposta(row.contrato_id);
   if (!prop) throw INVALIDO();
-  const doc = await documento(row.autentique_doc_id, "signatures { public_id email user { email } signed { created_at } rejected { created_at } }");
+  const doc = await documento(row.autentique_doc_id, SIGS);
   const titular = clientSig(doc.signatures, prop.cliente_email);
-  const todos = [titular, ...(prop.config?.socio ? [clientSig(doc.signatures, String(row.cliente?.socio_email || "").trim())] : [])];
+  const todos = [titular, ...(prop.config?.socio ? [socioSig(doc.signatures, row.cliente, prop.cliente_email)] : [])];
   let st = "pendente", em = null;
   if (todos.every((x) => x.signed?.created_at)) { st = "assinado"; em = todos.map((x) => x.signed.created_at).sort().pop(); }
   else if (todos.some((x) => x.rejected?.created_at)) st = "recusado";
