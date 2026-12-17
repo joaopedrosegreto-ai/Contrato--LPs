@@ -1392,6 +1392,42 @@ async function openAdmin() {
   if (!sb) return $("#cbox").innerHTML = `<p class="note">Não foi possível conectar ao banco.</p>`;
   loginForm(openAdmin);
 }
+// edita uma proposta aberta: o link e o acesso do cliente continuam os mesmos
+async function editProposta(r, card) {
+  if (card.querySelector(".edit")) return card.querySelector(".edit").remove();
+  const c = r.config, pag = c.pag || {};
+  const { data: docs } = await sb.from("contratos_web").select("id").eq("contrato_id", r.contrato_id).not("autentique_doc_id", "is", null).eq("autentique_sandbox", false);
+  if (docs && docs.length) return toast("Já existe documento na Autentique com o texto antigo. Cancele esta proposta e crie outra.");
+  const f = (k, label, value, type = "text") => `<label class="f"><span>${label}</span><input class="in" data-k="${k}" type="${type}" value="${esc(value)}"></label>`;
+  const box = document.createElement("div");
+  box.className = "edit grid";
+  box.innerHTML = `<div class="divider"></div>
+    <div class="grid g2">${f("email", "E-mail do cliente", r.cliente_email)}${f("tel", "Telefone do cliente", r.cliente_tel)}</div>
+    <div class="grid g3">${f("total", "Valor total (R$)", c.total, "number")}
+      ${pag.entrada ? f("entradaPct", "Entrada (%)", pag.entradaPct, "number") : ""}
+      ${c.tipo === "loja" ? f("entrega", "1ª versão até", c.entrega) + f("material", "Material até", c.material) : ""}
+      ${c.tipo === "consultoria" ? "" : (c.tipo === "loja" ? "" : f("prazo", "Prazo (dias úteis)", c.prazo, "number")) + f("revisoes", "Rodadas de ajustes", c.revisoes, "number") + f("garantia", "Garantia (dias)", c.garantia, "number")}
+    </div>
+    ${c.tipo === "consultoria" ? f("sessao", "Data e formato da sessão", c.sessao || "") : ""}
+    <label class="f"><span>O que está incluso (um item por linha)</span><textarea class="in" data-k="itens" rows="10">${esc((c.itens || []).join("\n"))}</textarea></label>
+    <label class="f"><span>Observações (entram no contrato)</span><textarea class="in" data-k="obs">${esc(c.obs || "")}</textarea></label>
+    <button class="btn primary">Salvar alterações</button>`;
+  card.appendChild(box);
+  box.querySelector("button").onclick = async () => {
+    const v = k => box.querySelector(`[data-k="${k}"]`)?.value.trim();
+    const cfg = { ...c, pag: { ...pag } };
+    for (const k of ["total", "prazo", "revisoes", "garantia"]) if (v(k) !== undefined) cfg[k] = Number(v(k)) || 0;
+    for (const k of ["entrega", "material", "sessao", "obs"]) if (v(k) !== undefined) cfg[k] = v(k);
+    if (v("entradaPct") !== undefined) cfg.pag.entradaPct = Number(v("entradaPct")) || 50;
+    cfg.itens = v("itens").split("\n").map(x => x.trim()).filter(Boolean);
+    const email = v("email").toLowerCase(), tel = v("tel");
+    if (!(cfg.total > 0) || !cfg.itens.length) return toast("Preencha o valor e pelo menos um item.");
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || onlyDigits(tel).length < 10) return toast("Confira o e-mail e o telefone.");
+    const { data: upd, error } = await sb.from("propostas").update({ config: cfg, cliente_email: email, cliente_tel: tel }).eq("id", r.id).eq("status", "aberta").select("id");
+    if (error || !upd?.length) return toast("Não foi possível salvar. Entre de novo e tente outra vez.");
+    toast("Proposta atualizada!"); loadPropostas();
+  };
+}
 async function loadPropostas() {
   const box = $("#plist"); if (!box) return;
   const { data, error } = await sb.from("propostas").select("id,contrato_id,cliente_email,cliente_tel,config,status,created_at").order("created_at", { ascending: false }).limit(30);
@@ -1401,7 +1437,8 @@ async function loadPropostas() {
   box.innerHTML = `<div class="card mt20"><div class="sec"><h3>Propostas enviadas</h3></div><div class="hist">${data.map(r => `
     <div class="ct"><div class="ct-top"><div><b>${esc(r.config.servico)}${r.config.projeto ? " · " + esc(r.config.projeto) : ""}</b><small>${esc(r.cliente_email)} · ${esc(r.cliente_tel)}</small></div><div class="ct-val">${brl(r.config.total)}</div></div>
       <div class="ct-meta"><span>${esc(r.contrato_id)}</span><span>${fmtDate(r.created_at)}</span><span style="color:${r.status === "assinada" ? "#C8FF2E" : r.status === "cancelada" ? "var(--err)" : "var(--white)"}">${lbl[r.status]}</span>
-      ${r.status === "aberta" ? `<button class="mini" data-cancel="${r.id}" style="margin-left:auto">Cancelar</button>` : ""}</div></div>`).join("")}</div></div>`;
+      ${r.status === "aberta" ? `<button class="mini" data-edit="${r.id}" style="margin-left:auto">Editar</button><button class="mini" data-cancel="${r.id}">Cancelar</button>` : ""}</div></div>`).join("")}</div></div>`;
+  box.querySelectorAll("[data-edit]").forEach(b => b.onclick = () => editProposta(data.find(r => r.id === b.dataset.edit), b.closest(".ct")));
   box.querySelectorAll("[data-cancel]").forEach(b => b.onclick = async () => {
     if (!confirm("Cancelar esta proposta? O cliente não vai mais conseguir abrir nem assinar.")) return;
     const { data: upd, error } = await sb.from("propostas").update({ status: "cancelada" }).eq("id", b.dataset.cancel).select("id");
